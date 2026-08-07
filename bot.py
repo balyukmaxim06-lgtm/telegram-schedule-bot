@@ -16,21 +16,6 @@ from textwrap import dedent
 from telegram.ext import ChatMemberHandler
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 import ast
-from flask import Flask
-import threading
-
-# Создаем фиктивный веб-сервер
-web_app = Flask(__name__)
-
-@web_app.route('/')
-def health_check():
-    return "Bot is running", 200
-
-def run_web():
-    web_app.run(host="0.0.0.0", port=10000)
-
-# Запускаем сервер в фоновом потоке
-threading.Thread(target=run_web, daemon=True).start()
 
 # =====================
 # Настройка логирования
@@ -155,79 +140,6 @@ def full_week_schedule() -> str:
 
 
 # =====================
-# ИИ помощник (домашка)
-# =====================
-SUPPORTED_SUBJECTS = {
-    "алгебра": "Алгебра",
-    "геометрия": "Геометрия",
-    "русский": "Русский язык",
-    "литература": "Литература",
-    "информатика": "Информатика",
-    "физика": "Физика",
-    "химия": "Химия",
-    "биология": "Биология",
-    "английский": "Английский язык",
-    "узбекский": "Узбекский язык",
-    "астрономия": "Астрономия",
-    "история": "История",
-}
-
-
-
-
-
-
-
-
-async def ai_generate_gemini(subject: str, task_text: str) -> str:
-    model = get_gemini_model()
-    system = dedent(f"""
-        Ты — дружелюбный репетитор. Предмет: {SUPPORTED_SUBJECTS.get(subject, subject)}.
-        Объясняй пошагово, ясно и кратко. Если запрос — сочинение, делай оригинальный текст.
-        Если задача математическая — показывай ход решения и проверку.
-        Если данных недостаточно — попроси уточнения.
-        Язык ответа: русский.
-    """)
-    prompt = system + "\n\nПользовательский запрос:\n" + task_text.strip()
-    try:
-        resp = model.generate_content(prompt)
-        return resp.text or ""
-    except Exception as e:
-        logger.exception("Ошибка вызова Gemini")
-        return f"Ошибка ИИ (Gemini): {e}"
-
-
-async def ai_generate(subject: str, task_text: str) -> str:
-    provider = os.getenv("PROVIDER", "gemini").lower()
-    if provider == "openai":
-        return await ai_generate_openai(subject, task_text)
-    # По умолчанию пробуем Gemini (часто доступен с бесплатной квотой)
-    result = await ai_generate_gemini(subject, task_text)
-    # Если у Gemini нет ключа/ошибка, попробуем OpenAI (если настроен)
-    if result.startswith("Ошибка ИИ (Gemini)") and os.getenv("OPENAI_API_KEY"):
-        return await ai_generate_openai(subject, task_text)
-    return result
-
-
-def split_long(text: str, limit: int = 3500) -> List[str]:
-    parts: List[str] = []
-    buf = []
-    length = 0
-    for line in text.splitlines():
-        if length + len(line) + 1 > limit and buf:
-            parts.append("\n".join(buf))
-            buf = []
-            length = 0
-        buf.append(line)
-        length += len(line) + 1
-    if buf:
-        parts.append("\n".join(buf))
-    if not parts:
-        parts = [text]
-    return parts
-
-
-# =====================
 # Локальный решатель простых выражений
 # =====================
 ALLOWED_BINOPS = (ast.Add, ast.Sub, ast.Mult, ast.Div, ast.Pow, ast.FloorDiv, ast.Mod)
@@ -303,61 +215,6 @@ async def help_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await start(update, context)
 
 
-# ===== ИИ команды =====
-async def cancel_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    context.user_data.pop("ai_subject", None)
-    await update.message.reply_text("Сбросил выбранный предмет. Можешь выбрать заново, написав, например: Алгебра")
-
-
-async def solve_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    subject = context.user_data.get("ai_subject", "алгебра")
-    query = " ".join(context.args) if context.args else ""
-    if not query:
-        await update.message.reply_text(
-            "Пришлите задачу текстом после команды. Пример:\n/solve Найди корни уравнения x^2 - 5x + 6 = 0"
-        )
-        return
-    # Сначала пробуем локально посчитать простую арифметику (без ИИ)
-    simple = try_eval_simple_math(query)
-    if simple is not None:
-        await update.message.reply_text(f"Ответ: {simple}")
-        return
-    await update.message.reply_text("Думаю над решением…")
-    try:
-        answer = await ai_generate(subject, f"Задача по предмету '{subject}': {query}")
-        for part in split_long(answer):
-            await update.message.reply_text(part, parse_mode=ParseMode.HTML)
-    except Exception as e:
-        logger.exception("Ошибка решения задачи")
-        await update.message.reply_text(
-            f"Не удалось получить ответ ИИ: {e}\nПроверьте OPENAI_API_KEY и установлен ли пакет openai, затем попробуйте снова."
-        )
-
-
-async def essay_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    subject = context.user_data.get("ai_subject", "литература")
-    topic = " ".join(context.args) if context.args else ""
-    if not topic:
-        await update.message.reply_text(
-            "Пришлите тему сочинения после команды. Пример:\n/essay Дружба и честь в романе"
-        )
-        return
-    await update.message.reply_text("Пишу черновик сочинения…")
-    prompt = dedent(f"""
-        Напиши оригинальное сочинение по теме: {topic}
-       Объём: 200–300 слов. Структура: вступление, 2–3 абзаца основная часть, заключение.
-        Избегай плагиата, не используй клише. Язык: русский.
-    """)
-    try:
-        answer = await ai_generate(subject, prompt)
-        for part in split_long(answer):
-            await update.message.reply_text(part, parse_mode=ParseMode.HTML)
-    except Exception as e:
-        logger.exception("Ошибка генерации сочинения")
-        await update.message.reply_text(
-            f"Не удалось получить ответ ИИ: {e}\nПроверьте OPENAI_API_KEY и установлен ли пакет openai, затем попробуйте снова."
-        )
-
 
 async def today(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     now = datetime.now(TASHKENT_TZ)
@@ -396,30 +253,12 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         return
     text = update.message.text.strip().lower()
 
-    # Разрешим обработку текстов и в группах (если у бота есть доступ по настройкам privacy)
-
     if text in {"сегодня"}:
         return await today(update, context)
     if text in {"завтра"}:
         return await tomorrow(update, context)
     if text in {"вся неделя", "неделя"}:
         return await week(update, context)
-
-    # Выбор предмета для ИИ: если пользователь пишет, например, "алгебра"
-    if text in SUPPORTED_SUBJECTS:
-        context.user_data["ai_subject"] = text
-        await update.message.reply_text(
-            f"Выбран предмет: {SUPPORTED_SUBJECTS[text]}. Пришлите задачу (или используйте /solve)."
-        )
-        return
-
-    # Короткие триггеры ИИ: "реши ...", "сочинение ..."
-    if text.startswith("реши "):
-        context.args = [text[5:]]  # передадим как аргументы в /solve
-        return await solve_cmd(update, context)
-    if text.startswith("сочинение "):
-        context.args = [text[10:]]
-        return await essay_cmd(update, context)
 
     day_key = normalize_day(text)
     if day_key in SCHEDULE:
@@ -468,54 +307,36 @@ async def show_commands_callback(update: Update, context: ContextTypes.DEFAULT_T
 def main() -> None:
     token = os.getenv("TELEGRAM_BOT_TOKEN")
     if not token:
-        logger.error(
-            "Не найден TELEGRAM_BOT_TOKEN. Установите переменную окружения или создайте файл .env"
-        )
-        print(
-            "Пожалуйста, установите токен: в PowerShell -> $env:TELEGRAM_BOT_TOKEN=\"<ВАШ_ТОКЕН>\""
-        )
+        logger.error("Не найден TELEGRAM_BOT_TOKEN")
         return
 
     app = ApplicationBuilder().token(token).build()
 
-    async def set_commands(context: ContextTypes.DEFAULT_TYPE): 
-     await app.bot.set_my_commands([
-        BotCommand("today", "Расписание на сегодня"),
-        BotCommand("tomorrow", "Расписание на завтра"),
-        BotCommand("week", "Расписание на неделю"),
-    ])
-    
-    app.add_handler(CallbackQueryHandler(show_commands_callback, pattern="show_commands"))
-    app.add_handler(ChatMemberHandler(greet_on_open, ChatMemberHandler.MY_CHAT_MEMBER))
+    # Добавляем обработчики
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("help", help_cmd))
     app.add_handler(CommandHandler("today", today))
     app.add_handler(CommandHandler("tomorrow", tomorrow))
     app.add_handler(CommandHandler("week", week))
-
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_text))
+    app.add_handler(CallbackQueryHandler(show_commands_callback, pattern="show_commands"))
+    app.add_handler(ChatMemberHandler(greet_on_open, ChatMemberHandler.MY_CHAT_MEMBER))
 
-    # Определяем режим работы: webhook (Render) или polling (локально)
-    webhook_url = os.getenv("WEBHOOK_URL")  # например: https://your-service.onrender.com/webhook
-    webhook_secret = os.getenv("WEBHOOK_SECRET")  # опционально
-    port = int(os.getenv("PORT", "10000"))  # Render задаёт PORT автоматически
+    # Запуск в режиме Webhook (если задан URL) или Polling
+    webhook_url = os.getenv("WEBHOOK_URL")
+    webhook_secret = os.getenv("WEBHOOK_SECRET")
+    port = int(os.getenv("PORT", 10000))
 
     if webhook_url:
-        logger.info("Запуск в режиме Webhook")
-        logger.info(f"WEBHOOK_URL = {webhook_url}")
-        try:
-            # PTB поднимет встроенный aiohttp-сервер и установит webhook у Telegram
-            app.run_webhook(
-                listen="0.0.0.0",
-                port=port,
-                webhook_url=webhook_url,
-                secret_token=webhook_secret,
-                drop_pending_updates=True,
-                close_loop=False,
-            )
-        except Exception:
-            logger.exception("Ошибка запуска в режиме webhook")
-            raise
+        logger.info(f"Запуск в режиме Webhook: {webhook_url}")
+        app.run_webhook(
+            listen="0.0.0.0",
+            port=port,
+            webhook_url=webhook_url,
+            secret_token=webhook_secret,
+            drop_pending_updates=True,
+            close_loop=False,
+        )
     else:
         logger.info("WEBHOOK_URL не задан. Запуск в режиме Polling")
         app.run_polling(drop_pending_updates=True, close_loop=False)
