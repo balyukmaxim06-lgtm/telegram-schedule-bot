@@ -463,12 +463,12 @@ def main() -> None:
 
     app = ApplicationBuilder().token(token).build()
 
-    async def set_commands():
-        await app.bot.set_my_commands([
-            BotCommand("today", "Расписание на сегодня"),
-            BotCommand("tomorrow", "Расписание на завтра"),
-            BotCommand("week", "Расписание на неделю"),
-        ])
+    async def set_commands(context: ContextTypes.DEFAULT_TYPE): 
+    await app.bot.set_my_commands([
+        BotCommand("today", "Расписание на сегодня"),
+        BotCommand("tomorrow", "Расписание на завтра"),
+        BotCommand("week", "Расписание на неделю"),
+    ])
     app.job_queue.run_once(set_commands, when=0)
     
     app.add_handler(CallbackQueryHandler(show_commands_callback, pattern="show_commands"))
