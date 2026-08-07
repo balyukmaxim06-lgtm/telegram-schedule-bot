@@ -199,7 +199,7 @@ def try_eval_simple_math(expr: str) -> str | None:
 # =====================
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     text = (
-        "Привет! Я бот с расписанием уроков.\n\n"
+        "Привет! Я бот, созданный гением Максимом, с расписанием занятй.\n\n"
         "Команды:\n"
         "/today — расписание на сегодня\n"
         "/tomorrow — расписание на завтра\n"
