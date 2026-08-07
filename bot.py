@@ -16,6 +16,21 @@ from textwrap import dedent
 from telegram.ext import ChatMemberHandler
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 import ast
+from flask import Flask
+import threading
+
+# Создаем фиктивный веб-сервер
+web_app = Flask(__name__)
+
+@web_app.route('/')
+def health_check():
+    return "Bot is running", 200
+
+def run_web():
+    web_app.run(host="0.0.0.0", port=10000)
+
+# Запускаем сервер в фоновом потоке
+threading.Thread(target=run_web, daemon=True).start()
 
 # =====================
 # Настройка логирования
